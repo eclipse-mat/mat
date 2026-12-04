@@ -78,6 +78,7 @@ public class BitInputStream implements Flushable, Closeable
 
     public int readInt(int len) throws IOException
     {
+        assert len >= 0 && len <= 32;
         // Up to 31 leftover bits plus a 32-bit prefetch still fit in a long,
         // so most reads avoid the per-byte path.
         while (fill < len)

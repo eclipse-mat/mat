@@ -70,37 +70,32 @@ public class BitOutputStream implements Flushable, Closeable
 
     public int writeBit(final int bit) throws IOException
     {
+        assert bit == 0 || bit == 1;
         return writeInt(bit, 1);
     }
 
     public int writeInt(int x, final int len) throws IOException
     {
+        assert len >= 0 && len <= 32;
         // At most 7 pending bits plus 32 new bits fit in a long, so there is
         // no need to split the value across bytes via a temporary array.
         current = (current << len) | (x & ((1L << len) - 1));
         int remaining = fill + len;
-        if (pos + (remaining >>> 3) <= buffer.length)
+        if (pos + (remaining >>> 3) > buffer.length)
         {
-            // Common case: check capacity once for all complete bytes and
-            // store them directly into the buffer.
-            int position = pos;
-            while (remaining >= 8)
-            {
-                remaining -= 8;
-                buffer[position++] = (byte) (current >>> remaining);
-            }
-            pos = position;
-            fill = remaining;
+            os.write(buffer, 0, pos);
+            pos = 0;
         }
-        else
+        // Common case: check capacity once for all complete bytes and
+        // store them directly into the buffer.
+        int position = pos;
+        while (remaining >= 8)
         {
-            fill = remaining;
-            while (fill >= 8)
-            {
-                fill -= 8;
-                write((int) (current >>> fill));
-            }
+            remaining -= 8;
+            buffer[position++] = (byte) (current >>> remaining);
         }
+        pos = position;
+        fill = remaining;
         return len;
     }
 
