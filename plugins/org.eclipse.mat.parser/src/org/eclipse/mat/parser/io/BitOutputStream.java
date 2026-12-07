@@ -17,6 +17,8 @@ import java.io.Closeable;
 import java.io.Flushable;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 public class BitOutputStream implements Flushable, Closeable
 {
@@ -25,14 +27,13 @@ public class BitOutputStream implements Flushable, Closeable
 
     private OutputStream os;
     private long current;
-    private byte[] buffer;
+    private ByteBuffer buffer;
     private int fill;
-    private int pos;
 
     public BitOutputStream(final OutputStream os)
     {
         this.os = os;
-        this.buffer = new byte[DEFAULT_BUFFER_SIZE];
+        this.buffer = ByteBuffer.allocate(DEFAULT_BUFFER_SIZE).order(ByteOrder.BIG_ENDIAN);
     }
 
     public void flush() throws IOException
@@ -44,8 +45,8 @@ public class BitOutputStream implements Flushable, Closeable
             current = 0;
         }
 
-        os.write(buffer, 0, pos);
-        pos = 0;
+        os.write(buffer.array(), 0, buffer.position());
+        buffer.clear();
 
         os.flush();
     }
@@ -60,12 +61,12 @@ public class BitOutputStream implements Flushable, Closeable
 
     private void write(final int b) throws IOException
     {
-        if (pos == buffer.length)
+        if (!buffer.hasRemaining())
         {
-            os.write(buffer);
-            pos = 0;
+            os.write(buffer.array());
+            buffer.clear();
         }
-        buffer[pos++] = (byte) b;
+        buffer.put((byte) b);
     }
 
     public int writeBit(final int bit) throws IOException
@@ -81,20 +82,25 @@ public class BitOutputStream implements Flushable, Closeable
         // no need to split the value across bytes via a temporary array.
         current = (current << len) | (x & ((1L << len) - 1));
         int remaining = fill + len;
-        if (pos + (remaining >>> 3) > buffer.length)
+        if ((remaining >>> 3) > buffer.remaining())
         {
-            os.write(buffer, 0, pos);
-            pos = 0;
+            os.write(buffer.array(), 0, buffer.position());
+            buffer.clear();
         }
-        // Common case: check capacity once for all complete bytes and
-        // store them directly into the buffer.
-        int position = pos;
-        while (remaining >= 8)
+        // Capacity is sufficient; write four complete bytes in one big-endian operation.
+        if (remaining >= 32)
         {
-            remaining -= 8;
-            buffer[position++] = (byte) (current >>> remaining);
+            remaining -= 32;
+            buffer.putInt((int) (current >>> remaining));
         }
-        pos = position;
+        else
+        {
+            while (remaining >= 8)
+            {
+                remaining -= 8;
+                buffer.put((byte) (current >>> remaining));
+            }
+        }
         fill = remaining;
         return len;
     }

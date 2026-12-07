@@ -18,6 +18,8 @@ import java.io.EOFException;
 import java.io.Flushable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 public class BitInputStream implements Flushable, Closeable
 {
@@ -25,21 +27,19 @@ public class BitInputStream implements Flushable, Closeable
 
     private InputStream is;
     private long current;
-    private byte[] buffer;
+    private ByteBuffer buffer;
     private int fill;
-    private int pos;
-    private int avail;
 
     public BitInputStream(final InputStream is)
     {
         this.is = is;
-        this.buffer = new byte[DEFAULT_BUFFER_SIZE];
+        this.buffer = ByteBuffer.allocate(DEFAULT_BUFFER_SIZE).order(ByteOrder.BIG_ENDIAN);
+        this.buffer.limit(0);
     }
 
     public void flush()
     {
-        avail = 0;
-        pos = 0;
+        buffer.clear().limit(0);
         fill = 0;
         current = 0;
     }
@@ -53,22 +53,15 @@ public class BitInputStream implements Flushable, Closeable
 
     private int read() throws IOException
     {
-        if (avail == 0)
+        if (!buffer.hasRemaining())
         {
-            avail = is.read(buffer);
-            if (avail == -1)
-            {
-                avail = 0;
+            int available = is.read(buffer.array());
+            if (available == -1)
                 throw new EOFException();
-            }
-            else
-            {
-                pos = 0;
-            }
+            buffer.clear().limit(available);
         }
 
-        avail--;
-        return buffer[pos++] & 0xFF;
+        return buffer.get() & 0xFF;
     }
 
     public int readBit() throws IOException
@@ -83,13 +76,9 @@ public class BitInputStream implements Flushable, Closeable
         // so most reads avoid the per-byte path.
         while (fill < len)
         {
-            if (avail >= 4)
+            if (buffer.remaining() >= Integer.BYTES)
             {
-                current = (current << 32) | ((buffer[pos] & 0xffL) << 24)
-                                | ((buffer[pos + 1] & 0xffL) << 16)
-                                | ((buffer[pos + 2] & 0xffL) << 8) | (buffer[pos + 3] & 0xffL);
-                pos += 4;
-                avail -= 4;
+                current = (current << 32) | (buffer.getInt() & 0xffffffffL);
                 fill += 32;
             }
             else

@@ -111,7 +111,8 @@ public class TestBitStreams
             Assert.assertArrayEquals(expectedPadding, padded.toByteArray());
         }
         // Short reads also cover buffer boundaries; 32-bit fields must keep the sign bit.
-        for (final int chunk : new int[] { BitInputStream.DEFAULT_BUFFER_SIZE, 3 })
+        for (final int chunk : new int[] { BitInputStream.DEFAULT_BUFFER_SIZE,
+                        BitInputStream.DEFAULT_BUFFER_SIZE - 1, 1, 2, 3, 4, 5, 7 })
             checkReads(expected, values, widths, chunk, "encoding");
     }
 
@@ -195,6 +196,23 @@ public class TestBitStreams
             catch (EOFException expectedEOF)
             {}
             Assert.assertEquals(0, in.readInt(0));
+        }
+    }
+
+    @Test
+    public void testFlushAfterIntPrefetch() throws IOException
+    {
+        byte[] data = new byte[BitInputStream.DEFAULT_BUFFER_SIZE + 4];
+        Arrays.fill(data, 0, BitInputStream.DEFAULT_BUFFER_SIZE, (byte) 0xff);
+        data[BitInputStream.DEFAULT_BUFFER_SIZE] = (byte) 0x80;
+        try (BitInputStream in = new BitInputStream(new ByteArrayInputStream(data)))
+        {
+            Assert.assertEquals(0xff, in.readInt(8));
+            Assert.assertEquals(1, in.readBit());
+            // Discard the remaining bits from the four-byte prefetch and the entire input buffer.
+            in.flush();
+            Assert.assertEquals(Integer.MIN_VALUE, in.readInt(32));
+            Assert.assertThrows(EOFException.class, in::readBit);
         }
     }
 
