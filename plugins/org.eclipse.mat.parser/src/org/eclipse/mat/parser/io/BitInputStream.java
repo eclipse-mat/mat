@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2008, 2010 SAP AG.
+ * Copyright (c) 2008, 2026 SAP AG and others.
  * All rights reserved. This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
  * which accompanies this distribution, and is available at
@@ -9,6 +9,7 @@
  *
  * Contributors:
  *    SAP AG - initial API and implementation
+ *    Yi Yang (Alibaba) - batched bit reads for performance
  *******************************************************************************/
 package org.eclipse.mat.parser.io;
 
@@ -17,29 +18,30 @@ import java.io.EOFException;
 import java.io.Flushable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 public class BitInputStream implements Flushable, Closeable
 {
     public final static int DEFAULT_BUFFER_SIZE = 16 * 1024;
 
     private InputStream is;
-    private int current;
-    private byte[] buffer;
+    private long current;
+    private ByteBuffer buffer;
     private int fill;
-    private int pos;
-    private int avail;
 
     public BitInputStream(final InputStream is)
     {
         this.is = is;
-        this.buffer = new byte[DEFAULT_BUFFER_SIZE];
+        this.buffer = ByteBuffer.allocate(DEFAULT_BUFFER_SIZE).order(ByteOrder.BIG_ENDIAN);
+        this.buffer.limit(0);
     }
 
     public void flush()
     {
-        avail = 0;
-        pos = 0;
+        buffer.clear().limit(0);
         fill = 0;
+        current = 0;
     }
 
     public void close() throws IOException
@@ -51,60 +53,42 @@ public class BitInputStream implements Flushable, Closeable
 
     private int read() throws IOException
     {
-        if (avail == 0)
+        if (!buffer.hasRemaining())
         {
-            avail = is.read(buffer);
-            if (avail == -1)
-            {
-                avail = 0;
+            int available = is.read(buffer.array());
+            if (available == -1)
                 throw new EOFException();
-            }
-            else
-            {
-                pos = 0;
-            }
+            buffer.clear().limit(available);
         }
 
-        avail--;
-        return buffer[pos++] & 0xFF;
-    }
-
-    private int readFromCurrent(final int len) throws IOException
-    {
-        if (len == 0)
-            return 0;
-
-        if (fill == 0)
-        {
-            current = read();
-            fill = 8;
-        }
-
-        return current >>> (fill -= len) & (1 << len) - 1;
+        return buffer.get() & 0xFF;
     }
 
     public int readBit() throws IOException
     {
-        return readFromCurrent(1);
+        return readInt(1);
     }
 
     public int readInt(int len) throws IOException
     {
-        int i, x = 0;
-
-        if (len <= fill)
-            return readFromCurrent(len);
-
-        len -= fill;
-        x = readFromCurrent(fill);
-
-        i = len >> 3;
-        while (i-- != 0)
-            x = x << 8 | read();
-
-        len &= 7;
-
-        return (x << len) | readFromCurrent(len);
+        assert len >= 0 && len <= 32;
+        // Up to 31 leftover bits plus a 32-bit prefetch still fit in a long,
+        // so most reads avoid the per-byte path.
+        while (fill < len)
+        {
+            if (buffer.remaining() >= Integer.BYTES)
+            {
+                current = (current << 32) | (buffer.getInt() & 0xffffffffL);
+                fill += 32;
+            }
+            else
+            {
+                current = (current << 8) | read();
+                fill += 8;
+            }
+        }
+        fill -= len;
+        return (int) ((current >>> fill) & ((1L << len) - 1));
     }
 
 }
