@@ -283,4 +283,95 @@ public class CompressedArraysTest
             }
         }
     }
+
+    @Test
+    public void testLongAutomaticWidthAndIndependentEncoding()
+    {
+        assertAutomaticLongEncoding(new long[0], 0, 0);
+        assertAutomaticLongEncoding(new long[] { -1L, 0, 0, -1L }, 1, 2);
+        assertAutomaticLongEncoding(new long[] { Long.MIN_VALUE, Long.MAX_VALUE, -1L, 0L }, 0, 4);
+        for (int high = 0; high < Long.SIZE; high++)
+        {
+            for (int low = 0; low <= high; low++)
+            {
+                long mask = (1L << high) | (1L << low);
+                long[] values = { -1L, 0, mask, 1L << high, 1L << low, mask, -1L };
+                assertAutomaticLongEncoding(values, 1, values.length - 2);
+            }
+        }
+        Random random = new Random(SEED);
+        int[] lengths = { 1, 2, 7, 8, 9, 31, 64, 127, 257 };
+        for (int length : lengths)
+        {
+            for (int shift = 0; shift < Long.SIZE; shift++)
+            {
+                long[] values = new long[length + 2];
+                values[0] = values[length + 1] = -1L;
+                for (int i = 1; i <= length; i++)
+                    values[i] = random.nextLong() << shift;
+                assertAutomaticLongEncoding(values, 1, length);
+            }
+        }
+    }
+
+    @Test
+    public void testIntBytesReadAsUnsignedLong()
+    {
+        int[][] cases = { {}, { 0 }, { -1 }, { Integer.MIN_VALUE },
+                        { 0, 1, -1, Integer.MIN_VALUE, Integer.MAX_VALUE } };
+        for (int[] values : cases)
+        {
+            ArrayLongCompressed reader = new ArrayLongCompressed(new ArrayIntCompressed(values).toByteArray());
+            for (int i = 0; i < values.length; i++)
+                assertEquals(values[i] & 0xffffffffL, reader.get(i));
+        }
+    }
+
+    private static void assertAutomaticLongEncoding(long[] source, int offset, int length)
+    {
+        long mask = 0;
+        for (int i = 0; i < length; i++)
+            mask |= source[offset + i];
+        // Derive the header and payload bit by bit, independently of the encoder.
+        int high = -1;
+        int low = 0;
+        for (int bit = 0; bit < Long.SIZE; bit++)
+            if ((mask & (1L << bit)) != 0)
+                high = bit;
+        if (high >= 0)
+            while (low < 31 && (mask & (1L << low)) == 0)
+                low++;
+        int width = high < 0 ? 0 : high - low + 1;
+        byte[] expected = new byte[2 + Math.max(1, (width * length + 7) / 8)];
+        expected[0] = (byte) width;
+        expected[1] = (byte) low;
+        for (int i = 0; i < length; i++)
+        {
+            for (int bit = 0; bit < width; bit++)
+            {
+                int pos = i * width + bit;
+                if ((source[offset + i] & (1L << (low + width - 1 - bit))) != 0)
+                    expected[2 + pos / 8] |= 1 << (7 - pos % 8);
+            }
+        }
+        ArrayLongCompressed array = new ArrayLongCompressed(source, offset, length);
+        Assert.assertArrayEquals("Expected automatic width and packed bytes", expected, array.toByteArray());
+        ArrayLongCompressed oracleReader = new ArrayLongCompressed(expected);
+        ArrayIntCompressed intReader = new ArrayIntCompressed(array.toByteArray());
+        for (int i = 0; i < length; i++)
+        {
+            assertEquals(source[offset + i], array.get(i));
+            assertEquals(source[offset + i], oracleReader.get(i));
+            assertEquals((int) source[offset + i], intReader.get(i));
+        }
+        // Check that overwriting an entry preserves its neighbors, including on zero-width pages.
+        for (int i = 0; i < length; i++)
+        {
+            array.set(i, 0);
+            for (int j = 0; j < length; j++)
+                assertEquals(i == j ? 0 : source[offset + j], array.get(j));
+            array.set(i, source[offset + i]);
+        }
+        Assert.assertArrayEquals(expected, array.toByteArray());
+    }
 }
