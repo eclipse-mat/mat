@@ -10,6 +10,7 @@
  * Contributors:
  *    SAP AG - initial API and implementation
  *    IBM Corporation - allow larger resize of arrays 
+ *    Yi Yang (Alibaba) - stop scanning when the semidominator reaches the virtual root
  *******************************************************************************/
 package org.eclipse.mat.parser.internal;
 
@@ -139,6 +140,10 @@ public class DominatorTree
                     if (semi[u] < semi[w])
                     {
                         semi[w] = semi[u];
+                        // DFS number 1 is the lower bound
+                        if (semi[w] == 1) {
+                            break;
+                        }
                     }
                 }
                 // add w to bucket(vertex(semi(w)))
