@@ -14,14 +14,14 @@ This page describes how Memory Analyzer can be built using Maven/Tycho. The buil
 ### Clone the Source Code from Git
 MAT sources are in a Git repository, therefore you need a git client. Have a look at [Contributor_Reference.md#Get the source](Contributor_Reference.md#Get the source)
 
-### Use Java 17 for the Build
-Memory Analyzer 1.15 requires Java 17 for the build and tests as it is based on Eclipse 4.30 2021-12, and uses Tycho 4.0.3, even though currently the highest level required to compile the Memory Analyzer plugins is 1.8. It requires Java 17 to run, and this is checked on start up.
-Make sure the JAVA_HOME environment variable is set to point to a JDK 17 installation.
+### Use Java 21 for the Build
+MAT bundles require Java 21. The build uses the `mat-2026-03` target, based on Eclipse 4.39, and Tycho 4.0.9. The CI build uses Temurin JDK 21, which is the recommended JDK for local builds and tests.
+Make sure the JAVA_HOME environment variable is set to point to a JDK 21 installation.
 
-Previous versions of Memory Analyzer required the MAT build has to be run with Java 1.8. For those, make sure the JAVA_HOME environment variable is set to point to a JDK 1.8 installation.
+Newer JDKs can build MAT, but 15 tests that read IBM dump files fail on JDK 24 and later. IBM DTFJ expects the JDK-internal ASM classes that those JDKs removed. Use JDK 21 when you need the complete test suite.
 
 ### Install and Configure Maven
-The Memory Analyzer build requires a Maven 3.9.* installation (3.8 won't work with Tycho 4.0.3). It is already present on the Jenkins server at Eclipse. For local build one can download it from [here](http://maven.apache.org/download.html).
+The Memory Analyzer build requires Maven 3.9.x. The build enforces Maven 3.9 or newer, and CI uses Maven 3.9.16. Maven 3.10 is not supported by the current Tycho version and fails during project scanning. It is already present on the Jenkins server at Eclipse. For a local build, download it from [here](http://maven.apache.org/download.html).
 
 If you need to set a proxy for Maven, a snippet like this can be added to the Maven settings file:
 
@@ -46,8 +46,12 @@ More information on Maven settings: http://maven.apache.org/ref/3.9.5/maven-sett
 * To build MAT with the default profile (build-snapshot) simply execute
 ```mvn clean install```
 * This will cause a fresh build of all bundles, execute tests, build eclipse features, an update site (p2 repository) and standalone products
-* If you want to also FindBugs checks are performed as part of the build, then execute
+* To run SpotBugs checks in addition to the build, execute
 ```mvn clean install spotbugs:spotbugs```
+* To skip the SWTBot UI tests, as CI does, use the `skip-ui-tests` profile:
+```mvn clean install -Pskip-ui-tests```
+* The license check can fail on unvetted target-platform content. To report these failures without failing a local build, use:
+```mvn clean install -Ddash.fail=false```
 
 ### Where to find the results?
 You can find the results of the build in the corresponding .../target/ directories for each plugin, feature, etc... Of particular interest are:
@@ -72,6 +76,18 @@ You can find the standalone products under ''<mat_src>/org.eclipse.mat.product/t
 ## Known Problems
 ### Wrong file permissions
 When building MAT on a Windows box, the RCPs for any other OS will not have the proper permissions (e.g. the executables won't have the x flag). Building under Linux or other non-Windows OS helps.
+
+### UI tests
+The `org.eclipse.mat.ui.rcp.tests` tests open SWTBot windows. Use `-Pskip-ui-tests` for a non-UI build, as in CI.
+
+### IBM dump tests on newer JDKs
+On JDK 24 and later, 15 tests that read IBM dump files fail because IBM DTFJ refers to the removed JDK-internal ASM classes. Use JDK 21 for the full test suite.
+
+### Tests that inspect local JVMs
+`AcquireDumpTest` and `ExtractCollectionEntriesTest3` heap-dump every local JVM whose command line contains `org.eclipse.mat.tests`. Running Maven with `-pl ...org.eclipse.mat.tests` or `-rf :org.eclipse.mat.tests` causes the Maven JVM itself to match and can produce about 629 spurious failures. To run only these tests, change to `plugins/org.eclipse.mat.tests` and run `mvn verify` there.
+
+### License check
+The Dash license check can fail on unvetted target-platform content, such as `com.github.spotbugs.plugin.eclipse 4.10.5` from the SpotBugs update site. Use `-Ddash.fail=false` for a local build when you need to report the issue without failing the build.
 
 ## Jenkins Job at Eclipse
 The Jenkins continuous integration instance of the Memory Analyzer Project at the Eclipse is https://ci.eclipse.org/mat/.
