@@ -66,7 +66,8 @@ jobs:
           path: '**/spotbugsXml.xml'
 
   license_check:
-    # Report Dash findings without blocking the build_and_test job.
+    # Show Dash failures in the job UI without blocking the workflow.
+    continue-on-error: true
     if: github.repository == github.event.pull_request.base.repo.full_name
     runs-on: ubuntu-latest
     steps:
@@ -88,13 +89,12 @@ jobs:
 
       - name: Check dependency licenses
         id: dash
-        continue-on-error: true
         working-directory: parent
         run: |
           mvn --batch-mode clean install -Pskip-ui-tests -DskipTests -Ddash.fail=true
 
       - name: Report license findings
-        if: steps.dash.outcome == 'failure'
+        if: ${{ failure() && steps.dash.outcome == 'failure' }}
         run: echo "::warning::Dash found dependency license issues; review the license-check output."
 
       - name: Upload Dash summary
