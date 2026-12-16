@@ -13,18 +13,23 @@
  *******************************************************************************/
 package org.eclipse.mat.tests.parser;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.Thread.UncaughtExceptionHandler;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Random;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import org.eclipse.mat.collect.ArrayIntCompressed;
 import org.eclipse.mat.collect.IteratorInt;
 import org.eclipse.mat.collect.IteratorLong;
 import org.eclipse.mat.parser.index.IIndexReader;
@@ -76,6 +81,62 @@ public class TestIndex1to1
     public TestIndex1to1(long n)
     {
         this.N = n;
+    }
+
+    @Test
+    public void intIndexPageSizes() throws IOException
+    {
+        assumeTrue(N == 6);
+        for (int pageSize : new int[] { IndexWriter.PAGE_SIZE_INT, 7 })
+        {
+            File file = File.createTempFile("intIndexPageSizes", ".index"); //$NON-NLS-1$ //$NON-NLS-2$
+            try
+            {
+                ArrayIntCompressed first = new ArrayIntCompressed(pageSize, 24, 0);
+                first.set(0, 11);
+                first.set(pageSize - 2, 23);
+                first.set(pageSize - 1, 37);
+                ArrayIntCompressed second = new ArrayIntCompressed(new int[] { 41, 59, 67 });
+                // Write a full page, a partial last page and the index footer.
+                try (DataOutputStream out = new DataOutputStream(new FileOutputStream(file)))
+                {
+                    out.write(first.toByteArray());
+                    int secondStart = out.size();
+                    out.write(second.toByteArray());
+                    int pagesEnd = out.size();
+                    out.writeLong(0);
+                    out.writeLong(secondStart);
+                    out.writeLong(pagesEnd);
+                    out.writeInt(pageSize);
+                    out.writeInt(pageSize + 3);
+                }
+                IndexReader.IntIndexReader reader = new IndexReader.IntIndexReader(file);
+                try
+                {
+                    assertEquals(pageSize + 3, reader.size());
+                    for (int round = 0; round < 2; round++)
+                    {
+                        assertEquals(11, reader.get(0));
+                        assertEquals(37, reader.get(pageSize - 1));
+                        assertEquals(41, reader.get(pageSize));
+                        assertEquals(67, reader.get(pageSize + 2));
+                        assertArrayEquals(new int[] { 23, 37 }, reader.getNext(pageSize - 2, 2));
+                        assertArrayEquals(new int[] { 23, 37, 41, 59, 67 }, reader.getNext(pageSize - 2, 5));
+                        assertArrayEquals(new int[] { 67 }, reader.getNext(pageSize + 2, 1));
+                        assertArrayEquals(new int[0], reader.getNext(pageSize + 3, 0));
+                        reader.unload();
+                    }
+                }
+                finally
+                {
+                    reader.close();
+                }
+            }
+            finally
+            {
+                Files.delete(file.toPath());
+            }
+        }
     }
 
     @Test

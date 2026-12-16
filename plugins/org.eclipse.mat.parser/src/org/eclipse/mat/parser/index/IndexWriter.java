@@ -510,14 +510,18 @@ public abstract class IndexWriter
             return index % pageSize;
         }
 
+        // PERFORMANCE: A constant divisor lets the JIT avoid division for the default page size.
         int page(long index)
         {
-            return (int)(index / pageSize);
+            int divisor = pageSize;
+            return divisor == PAGE_SIZE_INT ? (int)(index / PAGE_SIZE_INT) : (int)(index / divisor);
         }
 
+        // PERFORMANCE: A constant divisor lets the JIT avoid division for the default page size.
         int offset(long index)
         {
-            return (int)(index % pageSize);
+            int divisor = pageSize;
+            return divisor == PAGE_SIZE_INT ? (int)(index % PAGE_SIZE_INT) : (int)(index % divisor);
         }
 
         public int[] getNext(int index, int length)
