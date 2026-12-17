@@ -69,10 +69,12 @@ import org.eclipse.mat.util.MessageUtil;
  */
 public abstract class IndexWriter
 {
-    /** Number of entries in a page of ints */
-    public static final int PAGE_SIZE_INT = 1000000;
-    /** Number of entries in a page of longs */
-    public static final int PAGE_SIZE_LONG = 500000;
+    private static final int PAGE_SHIFT_INT = 20;
+    /** Number of entries in a page of ints (1,048,576) */
+    public static final int PAGE_SIZE_INT = 1 << PAGE_SHIFT_INT;
+    private static final int PAGE_SHIFT_LONG = 19;
+    /** Number of entries in a page of longs (524,288) */
+    public static final int PAGE_SIZE_LONG = 1 << PAGE_SHIFT_LONG;
     /** Set this to true to test more code paths with smaller indices */
     private static final boolean TEST = false;
     /** How much to resize break points for large formats to make testing easier */
@@ -510,14 +512,34 @@ public abstract class IndexWriter
             return index % pageSize;
         }
 
+        // PERFORMANCE: Avoid division for the default page size.
         int page(long index)
         {
-            return (int)(index / pageSize);
+            int divisor = pageSize;
+            if (divisor == PAGE_SIZE_INT && index >= 0)
+            {
+                return (int)(index >>> PAGE_SHIFT_INT);
+            }
+            else
+            {
+                // Retain the division path for older index files, non-default page sizes, and negative indices.
+                return (int)(index / divisor);
+            }
         }
 
+        // PERFORMANCE: Avoid division for the default page size.
         int offset(long index)
         {
-            return (int)(index % pageSize);
+            int divisor = pageSize;
+            if (divisor == PAGE_SIZE_INT && index >= 0)
+            {
+                return (int)(index & (PAGE_SIZE_INT - 1));
+            }
+            else
+            {
+                // Retain the division path for older index files, non-default page sizes, and negative indices.
+                return (int)(index % divisor);
+            }
         }
 
         public int[] getNext(int index, int length)
@@ -2062,17 +2084,47 @@ public abstract class IndexWriter
             this.pages = new HashMapIntObject<Object>(size / pageSize + 1);
         }
 
+        // PERFORMANCE: Avoid division for the default page size.
+        int page(int index)
+        {
+            int divisor = pageSize;
+            if (divisor == PAGE_SIZE_LONG && index >= 0)
+            {
+                return index >>> PAGE_SHIFT_LONG;
+            }
+            else
+            {
+                // Retain the division path for older index files, non-default page sizes, and negative indices.
+                return index / divisor;
+            }
+        }
+
+        // PERFORMANCE: Avoid division for the default page size.
+        int offset(int index)
+        {
+            int divisor = pageSize;
+            if (divisor == PAGE_SIZE_LONG && index >= 0)
+            {
+                return index & (PAGE_SIZE_LONG - 1);
+            }
+            else
+            {
+                // Retain the division path for older index files, non-default page sizes, and negative indices.
+                return index % divisor;
+            }
+        }
+
         public long get(int index)
         {
-            ArrayLongCompressed array = getPage(index / pageSize);
-            return array.get(index % pageSize);
+            ArrayLongCompressed array = getPage(page(index));
+            return array.get(offset(index));
         }
 
         public long[] getNext(int index, int length)
         {
             long answer[] = new long[length];
-            int page = index / pageSize;
-            int pageIndex = index % pageSize;
+            int page = page(index);
+            int pageIndex = offset(index);
 
             ArrayLongCompressed array = getPage(page);
             for (int ii = 0; ii < length; ii++)
@@ -2112,22 +2164,22 @@ public abstract class IndexWriter
                     }
                     catch (NoSuchElementException e)
                     {
-                        int p = mid / pageSize;
+                        int p = page(mid);
                         if (p != page)
                             array = getPage(page = p);
 
-                        midVal = array.get(mid % pageSize);
+                        midVal = array.get(offset(mid));
 
                         binarySearchCache.put(mid, midVal);
                     }
                 }
                 else
                 {
-                    int p = mid / pageSize;
+                    int p = page(mid);
                     if (p != page)
                         array = getPage(page = p);
 
-                    midVal = array.get(mid % pageSize);
+                    midVal = array.get(offset(mid));
                 }
 
                 if (midVal < value)
@@ -2142,8 +2194,8 @@ public abstract class IndexWriter
 
         public void set(int index, long value)
         {
-            ArrayLongCompressed array = getPage(index / pageSize);
-            array.set(index % pageSize, value);
+            ArrayLongCompressed array = getPage(page(index));
+            array.set(offset(index), value);
         }
 
         protected abstract ArrayLongCompressed getPage(int page);

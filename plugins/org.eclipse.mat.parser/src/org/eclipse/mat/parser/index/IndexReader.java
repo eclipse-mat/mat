@@ -796,22 +796,22 @@ public abstract class IndexReader
                     }
                     else
                     {
-                        int p = mid / pageSize;
+                        int p = page(mid);
                         if (p != page)
                             array = getPage(page = p);
 
-                        midVal = array.get(mid % pageSize);
+                        midVal = array.get(offset(mid));
 
                         binarySearchCache2.put(mid, midVal);
                     }
                 }
                 else
                 {
-                    int p = mid / pageSize;
+                    int p = page(mid);
                     if (p != page)
                         array = getPage(page = p);
 
-                    midVal = array.get(mid % pageSize);
+                    midVal = array.get(offset(mid));
                 }
 
                 if (midVal < value)
