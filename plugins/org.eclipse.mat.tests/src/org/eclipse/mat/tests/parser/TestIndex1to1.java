@@ -145,7 +145,7 @@ public class TestIndex1to1
         assumeTrue(N == 6);
         File file = File.createTempFile("longIndexPageSizes", ".index"); //$NON-NLS-1$ //$NON-NLS-2$
         try {
-            for (int pageSize : new int[] { IndexWriter.PAGE_SIZE_LONG, 7 }) {
+            for (int pageSize : new int[] { IndexWriter.PAGE_SIZE_LONG, 500_000, 7 }) {
                 ArrayLongCompressed first = new ArrayLongCompressed(pageSize, 62, 0);
                 first.set(pageSize - 1, 1);
                 try (DataOutputStream out = new DataOutputStream(new FileOutputStream(file))) {

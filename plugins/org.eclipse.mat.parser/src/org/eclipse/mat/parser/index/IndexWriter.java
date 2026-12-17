@@ -70,10 +70,11 @@ import org.eclipse.mat.util.MessageUtil;
 public abstract class IndexWriter
 {
     private static final int PAGE_SHIFT_INT = 20;
-    /** Number of entries in a page of ints */
+    /** Number of entries in a page of ints (1,048,576) */
     public static final int PAGE_SIZE_INT = 1 << PAGE_SHIFT_INT;
-    /** Number of entries in a page of longs */
-    public static final int PAGE_SIZE_LONG = 500000;
+    private static final int PAGE_SHIFT_LONG = 19;
+    /** Number of entries in a page of longs (524,288) */
+    public static final int PAGE_SIZE_LONG = 1 << PAGE_SHIFT_LONG;
     /** Set this to true to test more code paths with smaller indices */
     private static final boolean TEST = false;
     /** How much to resize break points for large formats to make testing easier */
@@ -511,18 +512,34 @@ public abstract class IndexWriter
             return index % pageSize;
         }
 
-        // PERFORMANCE: A constant divisor lets the JIT avoid division for the default page size.
+        // PERFORMANCE: Avoid division for the default page size.
         int page(long index)
         {
             int divisor = pageSize;
-            return divisor == PAGE_SIZE_INT && index >= 0 ? (int)(index >>> PAGE_SHIFT_INT) : (int)(index / divisor);
+            if (divisor == PAGE_SIZE_INT && index >= 0)
+            {
+                return (int)(index >>> PAGE_SHIFT_INT);
+            }
+            else
+            {
+                // Retain the division path for older index files, non-default page sizes, and negative indices.
+                return (int)(index / divisor);
+            }
         }
 
-        // PERFORMANCE: A constant divisor lets the JIT avoid division for the default page size.
+        // PERFORMANCE: Avoid division for the default page size.
         int offset(long index)
         {
             int divisor = pageSize;
-            return divisor == PAGE_SIZE_INT && index >= 0 ? (int)(index & (PAGE_SIZE_INT - 1)) : (int)(index % divisor);
+            if (divisor == PAGE_SIZE_INT && index >= 0)
+            {
+                return (int)(index & (PAGE_SIZE_INT - 1));
+            }
+            else
+            {
+                // Retain the division path for older index files, non-default page sizes, and negative indices.
+                return (int)(index % divisor);
+            }
         }
 
         public int[] getNext(int index, int length)
@@ -2067,18 +2084,34 @@ public abstract class IndexWriter
             this.pages = new HashMapIntObject<Object>(size / pageSize + 1);
         }
 
-        // PERFORMANCE: A constant divisor lets the JIT avoid division for the default page size.
-        private int page(int index)
+        // PERFORMANCE: Avoid division for the default page size.
+        int page(int index)
         {
             int divisor = pageSize;
-            return divisor == PAGE_SIZE_LONG ? index / PAGE_SIZE_LONG : index / divisor;
+            if (divisor == PAGE_SIZE_LONG && index >= 0)
+            {
+                return index >>> PAGE_SHIFT_LONG;
+            }
+            else
+            {
+                // Retain the division path for older index files, non-default page sizes, and negative indices.
+                return index / divisor;
+            }
         }
 
-        // PERFORMANCE: A constant divisor lets the JIT avoid division for the default page size.
-        private int offset(int index)
+        // PERFORMANCE: Avoid division for the default page size.
+        int offset(int index)
         {
             int divisor = pageSize;
-            return divisor == PAGE_SIZE_LONG ? index % PAGE_SIZE_LONG : index % divisor;
+            if (divisor == PAGE_SIZE_LONG && index >= 0)
+            {
+                return index & (PAGE_SIZE_LONG - 1);
+            }
+            else
+            {
+                // Retain the division path for older index files, non-default page sizes, and negative indices.
+                return index % divisor;
+            }
         }
 
         public long get(int index)
