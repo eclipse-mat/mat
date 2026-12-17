@@ -69,8 +69,9 @@ import org.eclipse.mat.util.MessageUtil;
  */
 public abstract class IndexWriter
 {
+    private static final int PAGE_SHIFT_INT = 20;
     /** Number of entries in a page of ints */
-    public static final int PAGE_SIZE_INT = 1000000;
+    public static final int PAGE_SIZE_INT = 1 << PAGE_SHIFT_INT;
     /** Number of entries in a page of longs */
     public static final int PAGE_SIZE_LONG = 500000;
     /** Set this to true to test more code paths with smaller indices */
@@ -514,14 +515,14 @@ public abstract class IndexWriter
         int page(long index)
         {
             int divisor = pageSize;
-            return divisor == PAGE_SIZE_INT ? (int)(index / PAGE_SIZE_INT) : (int)(index / divisor);
+            return divisor == PAGE_SIZE_INT && index >= 0 ? (int)(index >>> PAGE_SHIFT_INT) : (int)(index / divisor);
         }
 
         // PERFORMANCE: A constant divisor lets the JIT avoid division for the default page size.
         int offset(long index)
         {
             int divisor = pageSize;
-            return divisor == PAGE_SIZE_INT ? (int)(index % PAGE_SIZE_INT) : (int)(index % divisor);
+            return divisor == PAGE_SIZE_INT && index >= 0 ? (int)(index & (PAGE_SIZE_INT - 1)) : (int)(index % divisor);
         }
 
         public int[] getNext(int index, int length)
@@ -2066,17 +2067,31 @@ public abstract class IndexWriter
             this.pages = new HashMapIntObject<Object>(size / pageSize + 1);
         }
 
+        // PERFORMANCE: A constant divisor lets the JIT avoid division for the default page size.
+        private int page(int index)
+        {
+            int divisor = pageSize;
+            return divisor == PAGE_SIZE_LONG ? index / PAGE_SIZE_LONG : index / divisor;
+        }
+
+        // PERFORMANCE: A constant divisor lets the JIT avoid division for the default page size.
+        private int offset(int index)
+        {
+            int divisor = pageSize;
+            return divisor == PAGE_SIZE_LONG ? index % PAGE_SIZE_LONG : index % divisor;
+        }
+
         public long get(int index)
         {
-            ArrayLongCompressed array = getPage(index / pageSize);
-            return array.get(index % pageSize);
+            ArrayLongCompressed array = getPage(page(index));
+            return array.get(offset(index));
         }
 
         public long[] getNext(int index, int length)
         {
             long answer[] = new long[length];
-            int page = index / pageSize;
-            int pageIndex = index % pageSize;
+            int page = page(index);
+            int pageIndex = offset(index);
 
             ArrayLongCompressed array = getPage(page);
             for (int ii = 0; ii < length; ii++)
@@ -2116,22 +2131,22 @@ public abstract class IndexWriter
                     }
                     catch (NoSuchElementException e)
                     {
-                        int p = mid / pageSize;
+                        int p = page(mid);
                         if (p != page)
                             array = getPage(page = p);
 
-                        midVal = array.get(mid % pageSize);
+                        midVal = array.get(offset(mid));
 
                         binarySearchCache.put(mid, midVal);
                     }
                 }
                 else
                 {
-                    int p = mid / pageSize;
+                    int p = page(mid);
                     if (p != page)
                         array = getPage(page = p);
 
-                    midVal = array.get(mid % pageSize);
+                    midVal = array.get(offset(mid));
                 }
 
                 if (midVal < value)
@@ -2146,8 +2161,8 @@ public abstract class IndexWriter
 
         public void set(int index, long value)
         {
-            ArrayLongCompressed array = getPage(index / pageSize);
-            array.set(index % pageSize, value);
+            ArrayLongCompressed array = getPage(page(index));
+            array.set(offset(index), value);
         }
 
         protected abstract ArrayLongCompressed getPage(int page);

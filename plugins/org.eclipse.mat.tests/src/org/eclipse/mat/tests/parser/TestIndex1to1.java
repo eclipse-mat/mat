@@ -30,6 +30,7 @@ import java.util.Random;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.eclipse.mat.collect.ArrayIntCompressed;
+import org.eclipse.mat.collect.ArrayLongCompressed;
 import org.eclipse.mat.collect.IteratorInt;
 import org.eclipse.mat.collect.IteratorLong;
 import org.eclipse.mat.parser.index.IIndexReader;
@@ -87,7 +88,7 @@ public class TestIndex1to1
     public void intIndexPageSizes() throws IOException
     {
         assumeTrue(N == 6);
-        for (int pageSize : new int[] { IndexWriter.PAGE_SIZE_INT, 7 })
+        for (int pageSize : new int[] { IndexWriter.PAGE_SIZE_INT, 1_000_000, 7 })
         {
             File file = File.createTempFile("intIndexPageSizes", ".index"); //$NON-NLS-1$ //$NON-NLS-2$
             try
@@ -136,6 +137,41 @@ public class TestIndex1to1
             {
                 Files.delete(file.toPath());
             }
+        }
+    }
+
+    @Test
+    public void longIndexPageSizes() throws IOException {
+        assumeTrue(N == 6);
+        File file = File.createTempFile("longIndexPageSizes", ".index"); //$NON-NLS-1$ //$NON-NLS-2$
+        try {
+            for (int pageSize : new int[] { IndexWriter.PAGE_SIZE_LONG, 7 }) {
+                ArrayLongCompressed first = new ArrayLongCompressed(pageSize, 62, 0);
+                first.set(pageSize - 1, 1);
+                try (DataOutputStream out = new DataOutputStream(new FileOutputStream(file))) {
+                    out.write(first.toByteArray());
+                    int secondStart = out.size();
+                    out.write(new ArrayLongCompressed(new long[] { 3, 5 }).toByteArray());
+                    int pagesEnd = out.size();
+                    out.writeLong(0);
+                    out.writeLong(secondStart);
+                    out.writeLong(pagesEnd);
+                    out.writeInt(pageSize);
+                    out.writeInt(pageSize + 2);
+                }
+                IndexReader.LongIndexReader reader = new IndexReader.LongIndexReader(file);
+                try {
+                    assertEquals(1, reader.get(pageSize - 1));
+                    assertEquals(3, reader.get(pageSize));
+                    assertArrayEquals(new long[] { 1, 3, 5 }, reader.getNext(pageSize - 1, 3));
+                    assertEquals(pageSize, reader.reverse(3));
+                    assertEquals(-pageSize - 1, reader.reverse(2));
+                } finally {
+                    reader.close();
+                }
+            }
+        } finally {
+            Files.delete(file.toPath());
         }
     }
 
