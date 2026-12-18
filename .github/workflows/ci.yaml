@@ -49,7 +49,8 @@ jobs:
           cd parent
           mvn --version
           mvn clean
-          mvn install -Pskip-ui-tests
+          # Dash license checks run in the dedicated license_check job.
+          mvn install -Pskip-ui-tests -Ddash.skip=true
           mvn spotbugs:spotbugs -Dspotbugs.xmlOutput=true -Dspotbugs.failOnError=false
 
       - name: Upload spotbugs
@@ -89,7 +90,21 @@ jobs:
         id: dash
         working-directory: parent
         run: |
-          mvn --batch-mode clean install -Pskip-ui-tests -DskipTests -Ddash.fail=true
+          for attempt in 1 2 3; do
+            rm -rf target/dash
+            if mvn --batch-mode org.eclipse.dash:license-tool-plugin:1.1.0:license-check \
+                -Pskip-ui-tests -Ddash.fail=true -Dorg.eclipse.dash.timeout=45 -Dtycho.target.eager=true; then
+              exit 0
+            fi
+            if [ -f target/dash/summary ] && grep -q ', restricted,' target/dash/summary; then
+              exit 1
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Dash license check hit a transient error (attempt ${attempt}/3); retrying..."
+              sleep 5
+            fi
+          done
+          exit 1
 
       - name: Report license findings
         if: ${{ failure() && steps.dash.outcome == 'failure' }}
