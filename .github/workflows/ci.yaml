@@ -49,9 +49,7 @@ jobs:
           cd parent
           mvn --version
           mvn clean
-          # The SpotBugs Eclipse plugin is currently awaiting Dash license vetting.
-          # Keep this build green while the separate license job reports the finding.
-          mvn install -Pskip-ui-tests -DexcludeArtifactIds=com.github.spotbugs.plugin.eclipse
+          mvn install -Pskip-ui-tests
           mvn spotbugs:spotbugs -Dspotbugs.xmlOutput=true -Dspotbugs.failOnError=false
 
       - name: Upload spotbugs
