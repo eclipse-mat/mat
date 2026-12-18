@@ -19,6 +19,7 @@ import static org.junit.Assume.assumeTrue;
 import java.io.File;
 import java.io.IOException;
 import java.io.Serializable;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Random;
@@ -210,6 +211,41 @@ public class TestIndex
         }
     }
     
+    @Test
+    public void testInboundLogEncoding() throws IOException
+    {
+        assumeTrue(M == 6 && N == 6 && P == 0);
+        Random random = new Random(61);
+        for (int width = 1; width <= 31; width++)
+        {
+            int size = 1 << (width - 1);
+            File indexFile = File.createTempFile("InboundBits", ".index");
+            File logFile = new File(indexFile.getAbsolutePath() + "0.log"); //$NON-NLS-1$
+            IndexWriter.InboundWriter writer = new IndexWriter.InboundWriter(size, indexFile);
+            try
+            {
+                int[] values = new int[5000 * 3];
+                int[] widths = new int[values.length];
+                for (int i = 0; i < values.length; i += 3)
+                {
+                    values[i] = i & 1;
+                    values[i + 2] = random.nextInt(size);
+                    widths[i] = 1;
+                    widths[i + 1] = widths[i + 2] = width;
+                    writer.log(0, values[i + 2], values[i] != 0);
+                }
+                writer.close();
+                Assert.assertArrayEquals(TestBitStreams.bitStreamOracle(values, widths), Files.readAllBytes(logFile.toPath()));
+            }
+            finally
+            {
+                writer.close();
+                assertTrue(logFile.delete());
+                assertTrue(indexFile.delete());
+            }
+        }
+    }
+
     @Test
     public void testLong() throws IOException
     {
