@@ -11,6 +11,7 @@
  *    SAP AG - initial API and implementation
  *    Andrew Johnson - enhancements for huge dumps
  *    Jason Koch (Netflix, Inc) - enhancements IO on slower devices
+ *    Yi Yang (Alibaba) - direct page cache slots for int indexes
  *******************************************************************************/
 package org.eclipse.mat.parser.index;
 
@@ -21,6 +22,7 @@ import java.io.Serializable;
 import java.lang.ref.SoftReference;
 import java.util.Iterator;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -85,8 +87,10 @@ public abstract class IndexReader
          */
         public SimpleBufferedRandomAccessInputStream in;
         long[] pageStart;
-        /** Thread-safe page cache */
-        final ConcurrentHashMap<Integer,SoftReference<ArrayIntCompressed>> pages2 = new ConcurrentHashMap<Integer,SoftReference<ArrayIntCompressed>>();
+        // Bound the slot array per reader and keep a sparse cache for larger indexes.
+        private static final int MAX_PAGE_CACHE_SLOTS = 1 << 14;
+        private final AtomicReferenceArray<SoftReference<ArrayIntCompressed>> pageSlots;
+        private final ConcurrentHashMap<Integer, SoftReference<ArrayIntCompressed>> sparsePages;
 
         IntIndexReader(File indexFile, IndexWriter.Pages<SoftReference<ArrayIntCompressed>> pages, long size,
                         int pageSize, long[] pageStart)
@@ -94,11 +98,14 @@ public abstract class IndexReader
             this.size = size;
             this.pageSize = pageSize;
             this.pages = pages;
+            int pageCount = Math.max(pages.size(), pageStart == null ? 0 : pageStart.length - 1);
+            pageSlots = newPageSlots(pageCount);
+            sparsePages = pageSlots == null ? new ConcurrentHashMap<>() : null;
             for (int i = 0; i < pages.size(); ++i)
             {
-                  SoftReference<ArrayIntCompressed> o = pages.get(i);
-                  if (o != null)
-                      pages2.put(i, o);
+                SoftReference<ArrayIntCompressed> ref = pages.get(i);
+                if (ref != null)
+                    cachePage(i, ref);
             }
 
             this.indexFile = indexFile;
@@ -149,6 +156,27 @@ public abstract class IndexReader
 
             this.in.seek(start + length - 8 - (pageStart.length * 8L));
             this.in.readLongArray(pageStart);
+            pageSlots = newPageSlots(pageStart.length - 1);
+            sparsePages = pageSlots == null ? new ConcurrentHashMap<>() : null;
+        }
+
+        private static AtomicReferenceArray<SoftReference<ArrayIntCompressed>> newPageSlots(int pageCount)
+        {
+            return pageCount <= MAX_PAGE_CACHE_SLOTS ? new AtomicReferenceArray<>(pageCount) : null;
+        }
+
+        final ArrayIntCompressed cachedPage(int page)
+        {
+            SoftReference<ArrayIntCompressed> ref = pageSlots != null ? pageSlots.get(page) : sparsePages.get(page);
+            return ref == null ? null : ref.get();
+        }
+
+        final void cachePage(int page, SoftReference<ArrayIntCompressed> ref)
+        {
+            if (pageSlots != null)
+                pageSlots.set(page, ref);
+            else
+                sparsePages.put(page, ref);
         }
 
         private synchronized void open()
@@ -171,7 +199,15 @@ public abstract class IndexReader
 
         public void unload()
         {
-            pages2.clear();
+            if (pageSlots != null)
+            {
+                for (int i = 0; i < pageSlots.length(); i++)
+                    pageSlots.set(i, null);
+            }
+            else
+            {
+                sparsePages.clear();
+            }
             super.unload();
         }
 
@@ -199,8 +235,7 @@ public abstract class IndexReader
         @Override
         protected ArrayIntCompressed getPage(int page)
         {
-            SoftReference<ArrayIntCompressed> ref = pages2.get(page);
-            ArrayIntCompressed array = ref == null ? null : ref.get();
+            ArrayIntCompressed array = cachedPage(page);
             if (array != null)
             {
                 return array;
@@ -227,8 +262,7 @@ public abstract class IndexReader
             {
                 // if another thread finished a concurrent read, use it
                 // so we do not hold onto two of the same page unnecessarily
-                ref = pages2.get(page);
-                array = ref == null ? null : ref.get();
+                array = cachedPage(page);
                 if (array != null)
                 {
                     return array;
@@ -237,7 +271,7 @@ public abstract class IndexReader
                 array = new ArrayIntCompressed(buffer);
 
                 // no need for putIfAbsent because we only do this inside sync block
-                pages2.put(page, new SoftReference<>(array));
+                cachePage(page, new SoftReference<>(array));
                 return array;
             }
         }
@@ -294,8 +328,7 @@ public abstract class IndexReader
         @Override
         protected ArrayIntLongCompressed getPage(int page)
         {
-            SoftReference<ArrayIntCompressed> ref = pages2.get(page);
-            ArrayIntCompressed array = ref == null ? null : ref.get();
+            ArrayIntCompressed array = cachedPage(page);
             if (array instanceof ArrayIntLongCompressed)
             {
                 return (ArrayIntLongCompressed)array;
@@ -307,7 +340,7 @@ public abstract class IndexReader
                     if (array == null)
                         array = super.getPage(page);
                     ArrayIntLongCompressed ret = new ArrayIntLongCompressed(array);
-                    pages2.put(page, new SoftReference<ArrayIntCompressed>(ret));
+                    cachePage(page, new SoftReference<>(ret));
                     return ret;
                 }
             }
