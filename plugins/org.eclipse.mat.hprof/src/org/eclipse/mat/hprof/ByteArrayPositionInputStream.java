@@ -139,7 +139,7 @@ public class ByteArrayPositionInputStream implements IPositionInputStream, Close
 
     public long readLong() throws EOFException
     {
-        if (position > bytes.length - 4)
+        if (position > bytes.length - 8)
             throw new EOFException();
         long result = (((long) bytes[position] << 56)
                         + ((long) (bytes[position + 1] & 0xff) << 48)
