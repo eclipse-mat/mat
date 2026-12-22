@@ -11,9 +11,11 @@
  *    SAP AG - initial API and implementation
  *    Andrew Johnson - bug fix for missing classes
  *    Netflix (Jason Koch) - refactors for increased performance and concurrency
+ *    Yi Yang (Alibaba) - skip unused primitive values in instance parsing
  *******************************************************************************/
 package org.eclipse.mat.hprof;
 
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -992,11 +994,17 @@ public class HprofParserHandlerImpl implements IHprofParserHandler
                             }
                         }
                     }
-                    else
-                    {
+                    else if (objcl == null && type >= IObject.Type.BOOLEAN && type <= IObject.Type.LONG) {
+                        // Ordinary instances only need references in pass 2.
+                        int bytes = IPrimitiveArray.ELEMENT_SIZE[type];
+                        if (in.skipBytes(bytes) != bytes) {
+                            throw new EOFException();
+                        }
+                    } else {
                         Object value = AbstractParser.readValue(in, null, type, object.idSize);
-                        if (stField != null)
+                        if (stField != null) {
                             stField.setValue(value);
+                        }
                     }
                 }
             }
