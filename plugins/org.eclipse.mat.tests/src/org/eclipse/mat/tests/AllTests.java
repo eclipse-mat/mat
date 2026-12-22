@@ -32,6 +32,7 @@ import org.junit.runners.Suite.SuiteClasses;
                 org.eclipse.mat.tests.collect.ExtractCollectionEntriesTest.class, //
                 org.eclipse.mat.tests.collect.ConcurrentBitFieldTest.class, //
                 org.eclipse.mat.tests.parser.GzipTests.class, //
+                org.eclipse.mat.tests.parser.TestBitStreams.class, //
                 org.eclipse.mat.tests.parser.TestByteArrayPositionInputStream.class, //
                 org.eclipse.mat.tests.parser.TestHprofPrimitiveFields.class, //
                 org.eclipse.mat.tests.parser.TestIndex.class, //
