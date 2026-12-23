@@ -10,6 +10,7 @@
  * Contributors:
  *    SAP AG - initial API and implementation
  *    Andrew Johnson/IBM Corporation - allow changing of entries
+ *    Yi Yang (Alibaba) - correct automatic bit width calculation for long arrays
  *******************************************************************************/
 package org.eclipse.mat.collect;
 
@@ -95,16 +96,9 @@ public class ArrayLongCompressed
         {
             mask |= longs[offset + i];
         }
-        int leadingClearBits = 0;
-        int trailingClearBits = 0;
-        while (((mask & (1 << (BIT_LENGTH - leadingClearBits - 1))) == 0) && (leadingClearBits < BIT_LENGTH))
-        {
-            leadingClearBits++;
-        }
-        while (((mask & (1 << trailingClearBits)) == 0) && (trailingClearBits < (BIT_LENGTH - leadingClearBits)))
-        {
-            trailingClearBits++;
-        }
+        int leadingClearBits = Long.numberOfLeadingZeros(mask);
+        // Keep the shift below 32 for compatibility with ArrayIntCompressed readers.
+        int trailingClearBits = mask == 0 ? 0 : Math.min(Long.numberOfTrailingZeros(mask), Integer.SIZE - 1);
 
         // Initialize data structure
         init(length, BIT_LENGTH - leadingClearBits - trailingClearBits, trailingClearBits);
