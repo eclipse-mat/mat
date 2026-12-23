@@ -2358,7 +2358,7 @@ public abstract class IndexWriter
             for (int ii = 0; ii < noOfPages; ii++)
             {
                 ArrayLongCompressed a = (ArrayLongCompressed) pages.get(ii);
-                int len = (ii + 1) < noOfPages ? pageSize : (size % pageSize);
+                int len = Math.min(pageSize, size - ii * pageSize);
 
                 if (a == null)
                     addAll(new long[len]);

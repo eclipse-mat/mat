@@ -556,6 +556,40 @@ public class TestIndex1to1
     }
 
     @Test
+    public void longIndexCollectorWriteToPageBoundary() throws IOException
+    {
+        assumeTrue(N == 6);
+        int pageSize = IndexWriter.PAGE_SIZE_LONG;
+        for (int size : new int[] { pageSize, pageSize + 1, 2 * pageSize })
+        {
+            File indexFile = File.createTempFile("longIndexPageBoundary", ".index"); //$NON-NLS-1$ //$NON-NLS-2$
+            try
+            {
+                LongIndexCollector collector = new LongIndexCollector(size, 7);
+                collector.set(0, 17);
+                collector.set(size - 1, 73);
+                collector.writeTo(indexFile).close();
+
+                IOne2LongIndex reader = new IndexReader.LongIndexReader(indexFile);
+                try
+                {
+                    assertEquals(size, reader.size());
+                    assertEquals(17L, reader.get(0));
+                    assertEquals(73L, reader.get(size - 1));
+                }
+                finally
+                {
+                    reader.close();
+                }
+            }
+            finally
+            {
+                Files.delete(indexFile.toPath());
+            }
+        }
+    }
+
+    @Test
     public void longIndexCollector4()
     {
         assumeTrue(N < MAXELEMENTS2);
