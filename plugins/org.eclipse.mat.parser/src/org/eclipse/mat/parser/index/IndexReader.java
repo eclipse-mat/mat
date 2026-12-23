@@ -87,10 +87,7 @@ public abstract class IndexReader
          */
         public SimpleBufferedRandomAccessInputStream in;
         long[] pageStart;
-        // Bound the slot array per reader and keep a sparse cache for larger indexes.
-        private static final int MAX_PAGE_CACHE_SLOTS = 1 << 14;
         private final AtomicReferenceArray<SoftReference<ArrayIntCompressed>> pageSlots;
-        private final ConcurrentHashMap<Integer, SoftReference<ArrayIntCompressed>> sparsePages;
 
         IntIndexReader(File indexFile, IndexWriter.Pages<SoftReference<ArrayIntCompressed>> pages, long size,
                         int pageSize, long[] pageStart)
@@ -99,8 +96,7 @@ public abstract class IndexReader
             this.pageSize = pageSize;
             this.pages = pages;
             int pageCount = Math.max(pages.size(), pageStart == null ? 0 : pageStart.length - 1);
-            pageSlots = newPageSlots(pageCount);
-            sparsePages = pageSlots == null ? new ConcurrentHashMap<>() : null;
+            pageSlots = new AtomicReferenceArray<>(pageCount);
             for (int i = 0; i < pages.size(); ++i)
             {
                 SoftReference<ArrayIntCompressed> ref = pages.get(i);
@@ -156,27 +152,18 @@ public abstract class IndexReader
 
             this.in.seek(start + length - 8 - (pageStart.length * 8L));
             this.in.readLongArray(pageStart);
-            pageSlots = newPageSlots(pageStart.length - 1);
-            sparsePages = pageSlots == null ? new ConcurrentHashMap<>() : null;
-        }
-
-        private static AtomicReferenceArray<SoftReference<ArrayIntCompressed>> newPageSlots(int pageCount)
-        {
-            return pageCount <= MAX_PAGE_CACHE_SLOTS ? new AtomicReferenceArray<>(pageCount) : null;
+            pageSlots = new AtomicReferenceArray<>(pageStart.length - 1);
         }
 
         final ArrayIntCompressed cachedPage(int page)
         {
-            SoftReference<ArrayIntCompressed> ref = pageSlots != null ? pageSlots.get(page) : sparsePages.get(page);
+            SoftReference<ArrayIntCompressed> ref = pageSlots.get(page);
             return ref == null ? null : ref.get();
         }
 
         final void cachePage(int page, SoftReference<ArrayIntCompressed> ref)
         {
-            if (pageSlots != null)
-                pageSlots.set(page, ref);
-            else
-                sparsePages.put(page, ref);
+            pageSlots.set(page, ref);
         }
 
         private synchronized void open()
@@ -199,14 +186,8 @@ public abstract class IndexReader
 
         public void unload()
         {
-            if (pageSlots != null)
-            {
-                for (int i = 0; i < pageSlots.length(); i++)
-                    pageSlots.set(i, null);
-            }
-            else
-            {
-                sparsePages.clear();
+            for (int i = 0; i < pageSlots.length(); i++) {
+                pageSlots.set(i, null);
             }
             super.unload();
         }

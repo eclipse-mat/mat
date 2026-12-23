@@ -191,13 +191,10 @@ public class TestIndex1to1
     public void intPageCacheSlots() throws Exception
     {
         assumeTrue(N == 6);
-        Field max = IndexReader.IntIndexReader.class.getDeclaredField("MAX_PAGE_CACHE_SLOTS"); //$NON-NLS-1$
-        max.setAccessible(true);
-        int limit = max.getInt(null);
         Field slotsField = IndexReader.IntIndexReader.class.getDeclaredField("pageSlots"); //$NON-NLS-1$
         slotsField.setAccessible(true);
-        for (int pageCount : new int[] { 0, limit, limit + 1 })
-        {
+        int formerLimit = 1 << 14;
+        for (int pageCount : new int[] { 0, formerLimit, formerLimit + 1 }) {
             File file = File.createTempFile("intPageCacheSlots", ".index"); //$NON-NLS-1$ //$NON-NLS-2$
             try
             {
@@ -219,7 +216,7 @@ public class TestIndex1to1
                 try
                 {
                     AtomicReferenceArray<?> slots = (AtomicReferenceArray<?>) slotsField.get(reader);
-                    assertEquals(pageCount <= limit, slots != null);
+                    assertEquals(pageCount, slots.length());
                     assertEquals(pageCount, reader.size());
                     assertArrayEquals(new int[0], reader.getNext(pageCount, 0));
                     if (pageCount == 0)
@@ -227,16 +224,12 @@ public class TestIndex1to1
 
                     final int last = pageCount - 1;
                     assertEquals(pageCount, reader.get(last));
-                    if (slots != null)
-                    {
-                        SoftReference<?> ref = (SoftReference<?>) slots.get(last);
-                        ref.clear();
-                        assertEquals(pageCount, reader.get(last));
-                        assertNotSame(ref, slots.get(last));
-                    }
+                    SoftReference<?> ref = (SoftReference<?>) slots.get(last);
+                    ref.clear();
+                    assertEquals(pageCount, reader.get(last));
+                    assertNotSame(ref, slots.get(last));
                     reader.unload();
-                    if (slots != null)
-                        assertNull(slots.get(last));
+                    assertNull(slots.get(last));
 
                     ExecutorService pool = Executors.newFixedThreadPool(4);
                     try
