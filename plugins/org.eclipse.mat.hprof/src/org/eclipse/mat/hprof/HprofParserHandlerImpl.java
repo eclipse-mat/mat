@@ -180,6 +180,10 @@ public class HprofParserHandlerImpl implements IHprofParserHandler
         public IIndexReader.IOne2SizeIndex writeTo(File indexFile) throws IOException
         {
             final int size = objectToSize.length;
+            // Pass 2 has finished, so mark entries whose sparse values take precedence.
+            for (Integer index : bigObjs.keySet()) {
+                objectToSize[index] = (byte) MASK;
+            }
             return new SizeIndexReader(new IntIndexStreamer().writeTo(indexFile, new IteratorInt()
             {
                 int i;
@@ -191,9 +195,13 @@ public class HprofParserHandlerImpl implements IHprofParserHandler
 
                 public int next()
                 {
-                    if (!hasNext())
+                    if (!hasNext()) {
                         throw new NoSuchElementException();
-                    return SizeIndexCollectorUncompressed.compress(getSize(i++));
+                    }
+                    int index = i++;
+                    int code = objectToSize[index] & MASK;
+                    // MASK can also be a regular size code (2040 bytes).
+                    return SizeIndexCollectorUncompressed.compress(code == MASK ? getSize(index) : code << SHIFT);
                 }
 
             }));
