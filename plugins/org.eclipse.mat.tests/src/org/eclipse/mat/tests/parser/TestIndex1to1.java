@@ -15,6 +15,8 @@ package org.eclipse.mat.tests.parser;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -23,10 +25,20 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.Thread.UncaughtExceptionHandler;
+import java.lang.ref.SoftReference;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.List;
 import java.util.Random;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.eclipse.mat.collect.ArrayIntCompressed;
@@ -172,6 +184,92 @@ public class TestIndex1to1
             }
         } finally {
             Files.delete(file.toPath());
+        }
+    }
+
+    @Test
+    public void intPageCacheSlots() throws Exception
+    {
+        assumeTrue(N == 6);
+        Field slotsField = IndexReader.IntIndexReader.class.getDeclaredField("pageSlots"); //$NON-NLS-1$
+        slotsField.setAccessible(true);
+        int formerLimit = 1 << 14;
+        for (int pageCount : new int[] { 0, formerLimit, formerLimit + 1 }) {
+            File file = File.createTempFile("intPageCacheSlots", ".index"); //$NON-NLS-1$ //$NON-NLS-2$
+            try
+            {
+                try (DataOutputStream out = new DataOutputStream(new FileOutputStream(file)))
+                {
+                    long[] offsets = new long[pageCount + 1];
+                    for (int page = 0; page < pageCount; page++)
+                    {
+                        offsets[page] = out.size();
+                        out.write(new ArrayIntCompressed(new int[] { page + 1 }).toByteArray());
+                    }
+                    offsets[pageCount] = out.size();
+                    for (long offset : offsets)
+                        out.writeLong(offset);
+                    out.writeInt(1);
+                    out.writeInt(pageCount);
+                }
+                IndexReader.IntIndexReader reader = new IndexReader.IntIndexReader(file);
+                try
+                {
+                    AtomicReferenceArray<?> slots = (AtomicReferenceArray<?>) slotsField.get(reader);
+                    assertEquals(pageCount, slots.length());
+                    assertEquals(pageCount, reader.size());
+                    assertArrayEquals(new int[0], reader.getNext(pageCount, 0));
+                    if (pageCount == 0)
+                        continue;
+
+                    final int last = pageCount - 1;
+                    assertEquals(pageCount, reader.get(last));
+                    SoftReference<?> ref = (SoftReference<?>) slots.get(last);
+                    ref.clear();
+                    assertEquals(pageCount, reader.get(last));
+                    assertNotSame(ref, slots.get(last));
+                    reader.unload();
+                    assertNull(slots.get(last));
+
+                    ExecutorService pool = Executors.newFixedThreadPool(4);
+                    try
+                    {
+                        CountDownLatch start = new CountDownLatch(1);
+                        List<Future<?>> reads = new ArrayList<>();
+                        for (int worker = 0; worker < 4; worker++)
+                        {
+                            final int seed = worker;
+                            reads.add(pool.submit(() -> {
+                                start.await();
+                                assertEquals(pageCount, reader.get(last));
+                                Random random = new Random(seed);
+                                for (int i = 0; i < 512; i++)
+                                {
+                                    int page = random.nextInt(last);
+                                    assertArrayEquals(new int[] { page + 1, page + 2 }, reader.getNext(page, 2));
+                                }
+                                return null;
+                            }));
+                        }
+                        start.countDown();
+                        for (Future<?> read : reads)
+                            read.get(15, TimeUnit.SECONDS);
+                    }
+                    finally
+                    {
+                        pool.shutdownNow();
+                        assertTrue(pool.awaitTermination(15, TimeUnit.SECONDS));
+                    }
+                }
+                finally
+                {
+                    reader.close();
+                }
+            }
+            finally
+            {
+                Files.delete(file.toPath());
+            }
         }
     }
 
