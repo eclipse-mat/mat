@@ -489,8 +489,8 @@ public class HprofParserHandlerImpl implements IHprofParserHandler
         objectAlign = Math.max((int)Math.min(align, maxAlign), minAlign);
     }
 
-    private void createRequiredFakeClasses() throws IOException, SnapshotException
-    {
+    private void createRequiredFakeClasses() throws IOException, SnapshotException {
+        int originalCount = identifiers0.size();
         // we know: system class loader has object address 0
         long nextObjectAddress = 0;
         // For generating the fake class names
@@ -601,7 +601,10 @@ public class HprofParserHandlerImpl implements IHprofParserHandler
         }
         requiredClassIDs = null;
 
-        identifiers0.sort();
+        // The addresses were sorted in beforePass2; only newly added classes need another sort.
+        if (identifiers0.size() != originalCount) {
+            identifiers0.sort();
+        }
     }
 
     private int calculateInstanceSize(ClassImpl clazz)

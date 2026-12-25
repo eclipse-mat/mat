@@ -35,6 +35,7 @@ import org.junit.runners.Suite.SuiteClasses;
                 org.eclipse.mat.tests.parser.TestBitStreams.class, //
                 org.eclipse.mat.tests.parser.TestByteArrayPositionInputStream.class, //
                 org.eclipse.mat.tests.parser.TestHprofArraySizes.class, //
+                org.eclipse.mat.tests.parser.TestHprofFakeClasses.class, //
                 org.eclipse.mat.tests.parser.TestHprofPrimitiveFields.class, //
                 org.eclipse.mat.tests.parser.TestIndex.class, //
                 org.eclipse.mat.tests.parser.TestIndex1to1.class, //
