@@ -971,7 +971,6 @@ public class HprofParserHandlerImpl implements IHprofParserHandler
             }
 
             // extract outgoing references
-            int pos = 0;
             for (IClass clazz : hierarchy)
             {
                 for (FieldDescriptor field : clazz.getFieldDescriptors())
@@ -992,7 +991,6 @@ public class HprofParserHandlerImpl implements IHprofParserHandler
                     if (type == IObject.Type.OBJECT)
                     {
                         long refId = in.readID(object.idSize);
-                        pos += object.idSize;
                         if (refId != 0)
                         {
                             object.references.add(refId);
@@ -1027,28 +1025,6 @@ public class HprofParserHandlerImpl implements IHprofParserHandler
                         object.references.add(clazz.getObjectAddress());
                     }
                 }
-            }
-
-            if (pos != object.instanceData.length)
-            {
-                boolean unknown = false;
-                for (IClass clazz : hierarchy)
-                {
-                    if (clazz.getName().startsWith("unknown-class")) //$NON-NLS-1$
-                    {
-                        unknown = true;
-                    }
-                }
-
-                // TODO get the strictness settings across from eclipse
-//                if (unknown && (strictnessPreference == HprofStrictness.STRICTNESS_WARNING || strictnessPreference == HprofStrictness.STRICTNESS_PERMISSIVE))
-//                {
-//                    //monitor.sendUserMessage(Severity.WARNING, MessageUtil.format(Messages.Pass2Parser_Error_InsufficientBytesRead, thisClazz.getName(), Long.toHexString(id), Long.toHexString(segmentStartPos), Long.toHexString(endPos), Long.toHexString(in.position())), null);
-//                }
-//                else
-//                {
-//                    throw new IOException(MessageUtil.format(Messages.Pass2Parser_Error_InsufficientBytesRead, thisClazz.getName(), Long.toHexString(id), Long.toHexString(segmentStartPos), Long.toHexString(endPos), Long.toHexString(in.position())));
-//                }
             }
         }
 
