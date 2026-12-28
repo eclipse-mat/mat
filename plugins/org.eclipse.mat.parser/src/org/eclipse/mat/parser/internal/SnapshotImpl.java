@@ -1681,6 +1681,50 @@ public final class SnapshotImpl implements ISnapshot
         }
     }
 
+    /**
+     * Fills shallow sizes for the vertices reached by the dominator traversal.
+     * The dominators and zero-initialized sizes are indexed by object ID + 2;
+     * the scratch array is indexed by class object ID.
+     */
+    void fillShallowHeapSizes(int[] dominators, int[] instanceSizes, long[] shallowSizes, IProgressListener listener) {
+        final long classObject = -1;
+        final int uncached = Integer.MIN_VALUE;
+        for (Iterator<ClassImpl> it = classCache.values(); it.hasNext();) {
+            ClassImpl clazz = it.next();
+            int classId = clazz.getObjectId();
+            long size = clazz.getHeapSizePerInstance();
+            instanceSizes[classId] = size == (int) size ? (int) size : uncached;
+            if (dominators[classId + 2] != 0) {
+                shallowSizes[classId + 2] = classObject;
+            }
+        }
+
+        // Read the indexes in object ID order. Every class ID read below was initialized above.
+        IOne2OneIndex o2class = indexManager.o2class();
+        IOne2SizeIndex a2size = indexManager.a2size();
+        for (int objectId = 0; objectId < dominators.length - 2; objectId++) {
+            int vertex = objectId + 2;
+            if (dominators[vertex] != 0) {
+                // The variable-size index takes precedence, including for non-arrays.
+                if (arrayObjects.get(objectId)) {
+                    shallowSizes[vertex] = a2size.getSize(objectId);
+                } else if (shallowSizes[vertex] == classObject) {
+                    shallowSizes[vertex] = classCache.get(objectId).getUsedHeapSize();
+                } else {
+                    int classId = o2class.get(objectId);
+                    int size = instanceSizes[classId];
+                    shallowSizes[vertex] = size != uncached ? size : classCache.get(classId).getHeapSizePerInstance();
+                }
+            }
+            if (objectId % 1000 == 0) {
+                if (listener.isCanceled()) {
+                    throw new OperationCanceledException();
+                }
+                listener.worked(1);
+            }
+        }
+    }
+
     @Override
     public long getHeapSize(int[] objectIds) throws UnsupportedOperationException, SnapshotException
     {
