@@ -189,7 +189,7 @@ public class DominatorTree
 
             progressListener.done();
 
-            parent = anchestor = vertex = label = semi = bucket = null;
+            parent = anchestor = vertex = label = semi = null;
             inboundIndex.unload();
 
             if (progressListener0.isCanceled())
@@ -216,6 +216,13 @@ public class DominatorTree
 
                             }));
 
+            // Before sorting, dom is still in object ID order and the buckets are no longer needed.
+            IProgressListener retainedProgress = monitor.nextMonitor();
+            retainedProgress.beginTask(Messages.DominatorTree_CalculateRetainedSizes, 2 * ((dom.length - 2) / 1000));
+            long[] shallowSizes = new long[dom.length];
+            snapshot.fillShallowHeapSizes(dom, bucket, shallowSizes, retainedProgress);
+            bucket = null;
+
             int[] objectIds = new int[snapshot.getSnapshotInfo().getNumberOfObjects() + 2];
             for (int i = 0; i < objectIds.length; i++)
                 objectIds[i] = i - 2;
@@ -227,7 +234,8 @@ public class DominatorTree
             ArrayUtils.sort(dom, objectIds, 2, dom.length - 2);
             progressListener0.worked(1);
 
-            FlatDominatorTree tree = new FlatDominatorTree(snapshot, dom, objectIds, ROOT_VALUE);
+            FlatDominatorTree tree = new FlatDominatorTree(snapshot, dom, objectIds, ROOT_VALUE, shallowSizes,
+                            retainedProgress);
 
             if (progressListener0.isCanceled())
                 throw new IProgressListener.OperationCanceledException();
@@ -440,15 +448,13 @@ public class DominatorTree
             long[] tempLongArray = new long[TEMP_ARR_LENGTH];
             int[] tempIntArray = new int[TEMP_ARR_LENGTH];
 
-            FlatDominatorTree(SnapshotImpl dump, int[] dom, int[] elements, int root) throws SnapshotException,
-                            IOException
-            {
+            FlatDominatorTree(SnapshotImpl dump, int[] dom, int[] elements, int root, long[] shallowSizes,
+                            IProgressListener progressListener) throws IOException {
                 this.dump = dump;
                 this.dom = dom;
                 this.elements = elements;
-                this.ts = new long[dom.length];
-                calculateTotalSizesIterative(root);
-
+                this.ts = shallowSizes;
+                calculateTotalSizesIterative(root, progressListener);
             }
 
             public SuccessorsEnum getSuccessorsEnum(int i)
@@ -540,8 +546,7 @@ public class DominatorTree
                 }
             }
 
-            public void calculateTotalSizesIterative(int e) throws SnapshotException, IOException
-            {
+            private void calculateTotalSizesIterative(int e, IProgressListener progressListener) throws IOException {
                 IndexWriter.LongIndexCollector retained = new IndexWriter.LongIndexCollector(dump.getSnapshotInfo()
                                 .getNumberOfObjects(), IndexWriter.mostSignificantBit(dump.getSnapshotInfo()
                                 .getUsedHeapSize()));
@@ -557,9 +562,6 @@ public class DominatorTree
                 succStack[size] = currentSucc;
                 size++;
 
-                IProgressListener progressListener = Calculator.this.monitor.nextMonitor();
-                progressListener.beginTask(Messages.DominatorTree_CalculateRetainedSizes, dump.getSnapshotInfo()
-                                .getNumberOfObjects() / 1000);
                 int counter = 0;
 
                 while (size > 0)
@@ -571,8 +573,6 @@ public class DominatorTree
                     {
                         int nextChild = currentSucc.nextElement();
                         currentSucc = getSuccessorsEnum(nextChild);
-
-                        ts[nextChild + 2] = nextChild < 0 ? 0 : snapshot.getHeapSize(nextChild);
 
                         if (size == capacity)
                         {
