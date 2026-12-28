@@ -16,12 +16,12 @@ package org.eclipse.mat.parser.internal;
 
 import java.io.IOException;
 import java.util.Arrays;
-import java.util.NoSuchElementException;
 
 import org.eclipse.mat.SnapshotException;
 import org.eclipse.mat.collect.ArrayUtils;
 import org.eclipse.mat.collect.BitField;
 import org.eclipse.mat.collect.IteratorInt;
+import org.eclipse.mat.collect.IteratorLong;
 import org.eclipse.mat.parser.index.IIndexReader;
 import org.eclipse.mat.parser.index.IndexManager;
 import org.eclipse.mat.parser.index.IndexWriter;
@@ -58,8 +58,15 @@ public class DominatorTree
         private int[] label;
         private int[] semi;
 
+        // dominator tree children, grouped by dominator
+        private int[] childEnd;
+        private int[] children;
+        private int maxChildren;
+
         private static int ROOT_VALUE = -1;
         private static int[] ROOT_VALUE_ARR = new int[] { ROOT_VALUE };
+        private static final int[] EMPTY = new int[0];
+        private static final int TEMP_ARR_LENGTH = 1000000;
 
         public Calculator(SnapshotImpl snapshot, IProgressListener listener) throws SnapshotException
         {
@@ -189,7 +196,9 @@ public class DominatorTree
 
             progressListener.done();
 
-            parent = anchestor = vertex = label = semi = bucket = null;
+            // vertex (DFS order) is still needed for the retained sizes,
+            // vertex and bucket are then reused for the dominated index
+            parent = anchestor = label = semi = null;
             inboundIndex.unload();
 
             if (progressListener0.isCanceled())
@@ -216,23 +225,16 @@ public class DominatorTree
 
                             }));
 
-            int[] objectIds = new int[snapshot.getSnapshotInfo().getNumberOfObjects() + 2];
-            for (int i = 0; i < objectIds.length; i++)
-                objectIds[i] = i - 2;
-
-            objectIds[0] = -2;
-            objectIds[1] = ROOT_VALUE;
+            long[] retainedSizes = calculateRetainedSizes();
             progressListener0.worked(1);
 
-            ArrayUtils.sort(dom, objectIds, 2, dom.length - 2);
+            groupChildrenByDominator();
             progressListener0.worked(1);
-
-            FlatDominatorTree tree = new FlatDominatorTree(snapshot, dom, objectIds, ROOT_VALUE);
 
             if (progressListener0.isCanceled())
                 throw new IProgressListener.OperationCanceledException();
 
-            writeIndexFiles(tree);
+            writeIndexFiles(retainedSizes);
             progressListener0.done();
 
         }
@@ -396,9 +398,108 @@ public class DominatorTree
             anchestor[w] = v;
         }
 
-        private void writeIndexFiles(FlatDominatorTree tree) throws IOException
-        {
+        /**
+         * Calculates the retained size of every object in a single linear pass
+         * and writes the retained size index.
+         * <p>
+         * The immediate dominator of a vertex is a proper ancestor of the vertex
+         * in the DFS spanning tree, so it has a smaller DFS number. Visiting the
+         * vertices in reverse DFS order therefore completes the retained size of
+         * every vertex before it is added to its immediate dominator.
+         *
+         * @return the retained sizes, indexed by internal vertex number (object
+         *         id + 2), slot 1 being the artificial root
+         */
+        private long[] calculateRetainedSizes() throws SnapshotException, IOException {
+            int numberOfObjects = snapshot.getSnapshotInfo().getNumberOfObjects();
 
+            IProgressListener progressListener = this.monitor.nextMonitor();
+            progressListener.beginTask(Messages.DominatorTree_CalculateRetainedSizes, numberOfObjects / 1000);
+
+            long[] ts = new long[dom.length];
+
+            // fill in object id order for sequential access to the size indices;
+            // objects not reached by the DFS have no dominator and a retained size of 0
+            for (int objectId = 0; objectId < numberOfObjects; objectId++) {
+                if (dom[objectId + 2] != 0) {
+                    ts[objectId + 2] = snapshot.getHeapSize(objectId);
+                }
+                if (objectId % 1000 == 0) {
+                    if (progressListener.isCanceled()) {
+                        throw new IProgressListener.OperationCanceledException();
+                    }
+                    progressListener.worked(1);
+                }
+            }
+            for (int i = n; i >= 2; i--) {
+                int w = vertex[i];
+                ts[dom[w]] += ts[w];
+            }
+
+            final long[] retained = ts;
+            snapshot.getIndexManager().setReader(
+                            Index.O2RETAINED,
+                            new IndexWriter.LongIndexStreamer().writeTo(IndexManager.Index.O2RETAINED.getFile(snapshot
+                                            .getSnapshotInfo().getPrefix()), new IteratorLong() {
+                                int nextIndex = 2;
+                                public boolean hasNext() {
+                                    return nextIndex < retained.length;
+                                }
+                                public long next() {
+                                    return retained[nextIndex++];
+                                }
+
+                            }));
+
+            progressListener.done();
+
+            return ts;
+        }
+
+        /**
+         * Groups the objects by immediate dominator with a counting sort instead
+         * of sorting the whole dominator array. Children of a dominator end up
+         * in object id order in <code>children[childEnd[d - 1] .. childEnd[d])</code>
+         * where d is the internal vertex number of the dominator.
+         * <p>
+         * Reuses the no longer needed bucket and vertex arrays.
+         */
+        private void groupChildrenByDominator() {
+            childEnd = bucket;
+            bucket = null;
+
+            Arrays.fill(childEnd, 0);
+            for (int w = 2; w < dom.length; w++) {
+                if (dom[w] != 0) {
+                    childEnd[dom[w]]++;
+                }
+            }
+
+            // counts to start positions
+            int start = 0;
+            for (int d = 0; d < childEnd.length; d++) {
+                int count = childEnd[d];
+                if (count > maxChildren) {
+                    maxChildren = count;
+                }
+                childEnd[d] = start;
+                start += count;
+            }
+
+            // the vertex array is no longer needed and big enough for all objects
+            children = vertex;
+            vertex = null;
+
+            // start positions advance to end positions
+            for (int w = 2; w < dom.length; w++) {
+                int d = dom[w];
+                if (d != 0) {
+                    children[childEnd[d]++] = w - 2;
+                }
+            }
+        }
+
+        private void writeIndexFiles(long[] ts) throws IOException {
             IndexWriter.IntArray1NWriter writer = new IndexWriter.IntArray1NWriter(dom.length - 1,
                             IndexManager.Index.DOMINATED.getFile(snapshot.getSnapshotInfo().getPrefix()));
 
@@ -407,16 +508,32 @@ public class DominatorTree
             IProgressListener progressListener = this.monitor.nextMonitor();
             progressListener.beginTask(Messages.DominatorTree_CreateDominatorsIndexFile, numberOfObjects / 1000);
 
-            for (int i = -1; i < numberOfObjects; i++)
-            {
-                int[] successors = tree.getSuccessorsArr(i);
-                tree.sortByTotalSize(successors);
-                writer.log(i + 1, successors);
+            // temp arrays to pass for the radix sort
+            int tempLength = Math.min(maxChildren, TEMP_ARR_LENGTH);
+            long[] tempLongArray = tempLength > 1 ? new long[tempLength] : null;
+            int[] tempIntArray = tempLength > 1 ? new int[tempLength] : null;
 
-                if (i % 1000 == 0)
-                {
-                    if (progressListener.isCanceled())
+            for (int i = -1; i < numberOfObjects; i++) {
+                // internal vertex number of the dominator, >= 1
+                int d = i + 2;
+                int from = childEnd[d - 1];
+                int length = childEnd[d] - from;
+
+                int[] successors;
+                if (length == 0) {
+                    successors = EMPTY;
+                } else {
+                    successors = new int[length];
+                    System.arraycopy(children, from, successors, 0, length);
+                    if (length > 1) {
+                        sortByTotalSize(successors, ts, tempLongArray, tempIntArray);
+                    }
+                }
+                writer.log(i + 1, successors);
+                if (i % 1000 == 0) {
+                    if (progressListener.isCanceled()) {
                         throw new IProgressListener.OperationCanceledException();
+                    }
                     progressListener.worked(1);
                 }
             }
@@ -427,198 +544,20 @@ public class DominatorTree
 
         }
 
-        public class FlatDominatorTree
-        {
-            private static final int TEMP_ARR_LENGTH = 1000000;
+        private static void sortByTotalSize(int[] objectIds, long[] ts, long[] tempLongArray, int[] tempIntArray) {
+            int length = objectIds.length;
 
-            int[] dom;
-            int[] elements;
-            long[] ts;
-            SnapshotImpl dump;
-
-            // temp arrays to pass for the radix sort
-            long[] tempLongArray = new long[TEMP_ARR_LENGTH];
-            int[] tempIntArray = new int[TEMP_ARR_LENGTH];
-
-            FlatDominatorTree(SnapshotImpl dump, int[] dom, int[] elements, int root) throws SnapshotException,
-                            IOException
-            {
-                this.dump = dump;
-                this.dom = dom;
-                this.elements = elements;
-                this.ts = new long[dom.length];
-                calculateTotalSizesIterative(root);
-
+            // collect the total sizes of the objects
+            long[] totalSizes = new long[length];
+            for (int i = 0; i < length; i++) {
+                totalSizes[i] = ts[objectIds[i] + 2];
             }
 
-            public SuccessorsEnum getSuccessorsEnum(int i)
-            {
-                return new SuccessorsEnum(i);
-            }
-
-            public int[] getSuccessorsArr(int parentId)
-            {
-                parentId += 2;
-
-                // find the first child
-                int j = Arrays.binarySearch(dom, parentId);
-                if (j < 0)
-                    return new int[0];
-
-                int i = j;
-                while ((i > 1) && (dom[i - 1] == parentId))
-                    i--;
-
-                // find length
-                while (j < dom.length && dom[j] == parentId)
-                    j++;
-
-                int length = j - i;
-                int[] result = new int[length];
-                System.arraycopy(elements, i, result, 0, length);
-
-                return result;
-            }
-
-            public void sortByTotalSize(int[] objectIds)
-            {
-                int length = objectIds.length;
-
-                // collect the total sizes of the objects
-                long[] totalSizes = new long[length];
-                for (int i = 0; i < length; i++)
-                {
-                    totalSizes[i] = ts[objectIds[i] + 2];
-                }
-
-                // sort both arrays according to the total sizes
-                if (totalSizes.length > 1)
-                    if (totalSizes.length > TEMP_ARR_LENGTH)
-                    {
-                        ArrayUtils.sortDesc(totalSizes, objectIds);
-                    }
-                    else
-                    {
-                        ArrayUtils.sortDesc(totalSizes, objectIds, tempLongArray, tempIntArray);
-                    }
-            }
-
-            class SuccessorsEnum
-            {
-                int parent;
-                int nextIndex;
-
-                SuccessorsEnum(int parent)
-                {
-                    this.parent = parent;
-                    nextIndex = findFirstChildIndex(parent + 2);
-                }
-
-                public boolean hasMoreElements()
-                {
-                    return nextIndex > 0;
-                }
-
-                public int nextElement()
-                {
-                    if (nextIndex < 0)
-                        throw new NoSuchElementException();
-                    int res = elements[nextIndex++];
-
-                    if (nextIndex >= dom.length || dom[nextIndex] != parent + 2)
-                        nextIndex = -1;
-
-                    return res;
-                }
-
-                int findFirstChildIndex(int el)
-                {
-                    int i = Arrays.binarySearch(dom, el);
-                    while ((i > 1) && (dom[i - 1] == el))
-                        i--;
-                    return i;
-                }
-            }
-
-            public void calculateTotalSizesIterative(int e) throws SnapshotException, IOException
-            {
-                IndexWriter.LongIndexCollector retained = new IndexWriter.LongIndexCollector(dump.getSnapshotInfo()
-                                .getNumberOfObjects(), IndexWriter.mostSignificantBit(dump.getSnapshotInfo()
-                                .getUsedHeapSize()));
-
-                int capacity = 2047; // capacity for the arrays - allows resize up to 2047<<20
-                int size = 0;
-                int[] stack = new int[capacity];
-                SuccessorsEnum[] succStack = new SuccessorsEnum[capacity];
-
-                int currentEntry = e;
-                SuccessorsEnum currentSucc = getSuccessorsEnum(currentEntry);
-                stack[size] = currentEntry;
-                succStack[size] = currentSucc;
-                size++;
-
-                IProgressListener progressListener = Calculator.this.monitor.nextMonitor();
-                progressListener.beginTask(Messages.DominatorTree_CalculateRetainedSizes, dump.getSnapshotInfo()
-                                .getNumberOfObjects() / 1000);
-                int counter = 0;
-
-                while (size > 0)
-                {
-                    currentEntry = stack[size - 1];
-                    currentSucc = succStack[size - 1];
-
-                    if (currentSucc.hasMoreElements())
-                    {
-                        int nextChild = currentSucc.nextElement();
-                        currentSucc = getSuccessorsEnum(nextChild);
-
-                        ts[nextChild + 2] = nextChild < 0 ? 0 : snapshot.getHeapSize(nextChild);
-
-                        if (size == capacity)
-                        {
-                            int newCapacity = capacity << 1;
-                            int[] newArr = new int[newCapacity];
-                            System.arraycopy(stack, 0, newArr, 0, capacity);
-                            stack = newArr;
-
-                            // resize successorsStack
-                            SuccessorsEnum[] newSuccessorsArr = new SuccessorsEnum[newCapacity];
-                            System.arraycopy(succStack, 0, newSuccessorsArr, 0, capacity);
-                            succStack = newSuccessorsArr;
-                            capacity = newCapacity;
-                        }
-                        stack[size] = nextChild;
-                        succStack[size] = currentSucc;
-                        size++;
-                    }
-                    else
-                    {
-                        size--;
-
-                        if (size > 0)
-                            ts[stack[size - 1] + 2] += ts[currentEntry + 2];
-
-                        if (currentEntry >= 0)
-                        {
-                            retained.set(currentEntry, ts[currentEntry + 2]);
-                            if (++counter % 1000 == 0)
-                            {
-                                if (progressListener.isCanceled())
-                                    throw new IProgressListener.OperationCanceledException();
-                                progressListener.worked(1);
-                            }
-                        }
-
-                    }
-                }
-
-                dump.getIndexManager().setReader(
-                                Index.O2RETAINED,
-                                retained.writeTo(IndexManager.Index.O2RETAINED.getFile(dump.getSnapshotInfo()
-                                                .getPrefix())));
-                retained = null;
-
-                progressListener.done();
+            // sort both arrays according to the total sizes
+            if (tempLongArray == null || length > tempLongArray.length) {
+                ArrayUtils.sortDesc(totalSizes, objectIds);
+            } else {
+                ArrayUtils.sortDesc(totalSizes, objectIds, tempLongArray, tempIntArray);
             }
         }
     }
